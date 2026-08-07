@@ -16,21 +16,22 @@ of your rate limits you've burned and when each window resets.
 
 ## Contents
 
-- [Claude Code Status Line](#claude-code-status-line)
-  - [Contents](#contents)
-  - [What you get](#what-you-get)
-    - [A note on "daily" limits](#a-note-on-daily-limits)
-  - [Requirements](#requirements)
-  - [Install](#install)
-  - [Update](#update)
-  - [Uninstall](#uninstall)
-  - [How it works](#how-it-works)
-  - [Behavior reference](#behavior-reference)
-  - [Verify without launching Claude Code](#verify-without-launching-claude-code)
-  - [Customization](#customization)
-  - [Troubleshooting](#troubleshooting)
-  - [Author](#author)
-  - [License](#license)
+- [What you get](#what-you-get)
+  - [Colors](#colors)
+  - [It fits your terminal](#it-fits-your-terminal)
+  - [A note on "daily" limits](#a-note-on-daily-limits)
+- [Requirements](#requirements)
+- [Install](#install)
+- [Update](#update)
+- [Uninstall](#uninstall)
+- [How it works](#how-it-works)
+- [Behavior reference](#behavior-reference)
+- [Verify without launching Claude Code](#verify-without-launching-claude-code)
+- [Customization](#customization)
+- [Repository layout](#repository-layout)
+- [Troubleshooting](#troubleshooting)
+- [Author](#author)
+- [License](#license)
 
 ---
 
@@ -48,6 +49,39 @@ of your rate limits you've burned and when each window resets.
 
 Segments are omitted rather than faked when their data isn't available — a non-git directory drops
 the branch segment, and a plan without rate limits drops both limit segments.
+
+### Colors
+
+The context meter and each usage meter shift **green → yellow → red** as they fill, so "am I near a
+limit?" is answerable without reading the digits. Context turns yellow at 70% and red at 90%; the
+usage meters turn earlier — yellow at 60%, red at 85% — because unlike context, you can't `/compact`
+your way out of a rate limit.
+
+Colors honor [`NO_COLOR`](https://no-color.org/) and `TERM=dumb`, and `CLICOLOR_FORCE` overrides both.
+All four thresholds and all three colors are configurable, and `COLOR_MODE=never` turns them off
+entirely — see [Customization](#customization).
+
+### It fits your terminal
+
+Claude Code exports `COLUMNS`, and the line shortens itself to fit rather than being truncated from
+the right. Segments are dropped in order of redundancy: the bar restates the `%` sitting next to it,
+and `77k/1000k` restates it against a constant — so those go first, while the branch, the context `%`
+and the usage `%`s survive to the very narrowest widths.
+
+```
+124 cols  Sonnet 5 | [##··························] 7% | 77k/1000k | 5h - 24% (2h 14m left) | 7d - 41% (3d 3h left) | main
+100 cols  Sonnet 5 | [#···············] 7% | 77k/1000k | 5h - 24% (2h14m) | 7d - 41% (3d3h) | main
+ 81 cols  Sonnet 5 | 7% | 77k/1000k | 5h - 24% (2h14m) | 7d - 41% (3d3h) | main
+ 57 cols  Sonnet 5 | 7% | 5h - 24% | 7d - 41% | main
+ 39 cols  7% | 5h - 24% | main
+ 30 cols  7% | main
+```
+
+The full line needs 124 columns (112 for the line plus `RESERVE_COLUMNS`); below that it starts
+shedding.
+
+On Claude Code older than v2.1.153 `COLUMNS` isn't set; the line then renders at full length exactly
+as it always has. Set `LAYOUT` to pin a fixed size, or `ASSUME_COLUMNS` to pin a width.
 
 ### A note on "daily" limits
 
@@ -128,7 +162,9 @@ The installer:
 
 1. Checks for `bash`, `awk`, `git`, and `jq`, with OS-specific install hints for anything missing.
 2. Writes `~/.claude/statusline-command.sh` and makes it executable.
-3. **Merges** the `statusLine` key into `~/.claude/settings.json`, preserving your other settings and
+3. Writes `~/.claude/statusline.conf.default` (the current defaults, for reference) and creates
+   `~/.claude/statusline.conf` **only if it doesn't already exist**.
+4. **Merges** the `statusLine` key into `~/.claude/settings.json`, preserving your other settings and
    backing the file up to `settings.json.bak.<timestamp>` first. Creates the file if absent.
 
 Everything lands in `~/.claude/`, so it applies to **every** Claude Code session in every project.
@@ -141,31 +177,35 @@ for you to add manually.
 
 ## Update
 
-Re-run the installer. It overwrites `~/.claude/statusline-command.sh` with the current version and
-re-merges the settings key:
+Re-run the installer. It refreshes `~/.claude/statusline-command.sh` and re-merges the settings key:
 
 ```bash
 git pull && bash install.sh
 ```
 
-> **If you've edited `~/.claude/statusline-command.sh` yourself,** re-running the installer replaces
-> those edits. Back the file up first, or copy just the block you want out of
-> [`statusline-command.sh`](statusline-command.sh) into your customized copy.
+**Your `~/.claude/statusline.conf` is never overwritten**, so customizations survive updates. After
+one, `diff` it against the refreshed `~/.claude/statusline.conf.default` to see what's new.
+
+> Settings belong in `statusline.conf`, not in the script — the installer *does* replace
+> `statusline-command.sh` wholesale. See [Customization](#customization) for what's configurable.
 
 ---
 
 ## Uninstall
 
 ```bash
-bash uninstall.sh
+bash uninstall.sh            # keeps your statusline.conf
+bash uninstall.sh --purge    # deletes it too
 ```
 
 It removes the `statusLine` key from `~/.claude/settings.json` (backing the file up first), deletes
-`~/.claude/statusline-command.sh`, and clears the cache files from `/tmp`.
+`~/.claude/statusline-command.sh` and `statusline.conf.default`, and clears the cache files from
+`/tmp`.
 
-Two safeguards: it leaves `settings.json` alone if `statusLine` no longer points at this script (so
-it won't clobber a different status line you've since configured), and it's safe to run when nothing
-is installed. Claude Code reverts to its default status line on the next render.
+Three safeguards: **your `statusline.conf` survives** unless you pass `--purge`; `settings.json` is
+left alone if `statusLine` no longer points at this script (so it won't clobber a different status
+line you've since configured); and it's safe to run when nothing is installed. Claude Code reverts to
+its default status line on the next render.
 
 ---
 
@@ -231,7 +271,15 @@ How the script handles the payload's rough edges. All of these are covered by th
 | `model.display_name` absent                                          | Shows `Unknown`                                                                                                                 |
 | `cwd` absent, non-git, or nonexistent                                | Falls back to the process CWD; branch segment omitted outside a repo                                                            |
 | Detached HEAD / git worktree                                         | `detached` / `wt:<name> (branch)`                                                                                               |
+| Branch longer than `GIT_MAX_WIDTH`                                   | Worktree decoration dropped first, then truncated with `…` — never at the cost of another segment                               |
 | Empty, malformed, or non-object stdin                                | Prints nothing — no half-built line, no leaked shell errors                                                                     |
+| `COLUMNS` unset (Claude Code < v2.1.153)                             | Full-length line, exactly as before width awareness existed                                                                     |
+| `COLUMNS` is `0`, negative, or non-numeric                           | Treated as unset                                                                                                               |
+| Config file absent, unreadable, or empty                             | Built-in defaults                                                                                                              |
+| Config has a syntax error, or a bad value for one key                | That key falls back on its own; the rest of the file still applies                                                             |
+| Config contains `echo` / `set -euo pipefail`                         | Output can't reach the status line; shell options are reset after sourcing                                                      |
+| Config saved with CRLF line endings                                  | Carriage returns stripped, so values still apply                                                                               |
+| Terminal doesn't support color                                       | `NO_COLOR` or `TERM=dumb` → plain text, byte-identical to the uncolored line                                                    |
 
 **Clock dependency:** countdowns and the rolled-over check compare `resets_at` against your system
 clock. A significantly skewed clock will skew both.
@@ -284,20 +332,65 @@ echo '{"session_id":"demo2","cwd":"'"$PWD"'","model":{"display_name":"Sonnet 5"}
 
 </details>
 
+<details>
+<summary>Width degradation and colors</summary>
+
+`COLUMNS` is respected when set, so you can watch the ladder without resizing anything:
+
+```bash
+P='{"session_id":"demo","cwd":"'"$PWD"'","model":{"display_name":"Sonnet 5 (1M context)"},"context_window":{"context_window_size":1000000,"used_percentage":7,"current_usage":{"input_tokens":2,"output_tokens":172,"cache_creation_input_tokens":1435,"cache_read_input_tokens":75595}},"rate_limits":{"five_hour":{"used_percentage":23.5,"resets_at":'"$(($(date +%s)+8040))"'},"seven_day":{"used_percentage":41.2,"resets_at":'"$(($(date +%s)+271800))"'}}}'
+
+for c in 124 100 81 57 39 30; do
+  printf '%-4s ' "$c"
+  COLUMNS=$c NO_COLOR=1 bash -c 'echo "$1" | ~/.claude/statusline-command.sh' _ "$P"
+done
+```
+
+`STATUSLINE_DEBUG=1` prints the chosen level, the column budget and each segment's width to stderr:
+
+```bash
+COLUMNS=80 STATUSLINE_DEBUG=1 bash -c 'echo "$1" | ~/.claude/statusline-command.sh' _ "$P"
+# statusline: level=5 budget=68 line_w=57 parts=5 widths=8 2 16 15 4
+```
+
+</details>
+
 ---
 
 ## Customization
 
-Edit `~/.claude/statusline-command.sh` directly — changes take effect on the next render.
+Edit **`~/.claude/statusline.conf`** — not the script. The installer creates it on first run and
+**never overwrites it**, so your settings survive every update. Changes take effect on the next
+render; there's nothing to reload.
 
-| Change                        | How                                                                          |
-| ----------------------------- | ---------------------------------------------------------------------------- |
-| Bar width                     | `bar_width=28`                                                               |
-| Fill glyphs                   | The `#` and `·` in the two `for` loops that build `bar`                      |
-| Countdown format              | `fmt_remaining()` — currently `<d>d <h>h`, `<h>h <m>m`, or `<m>m`            |
-| Rolled-over window label      | `reset_label="let's start"` — shown once a window resets                     |
-| Drop the usage-limit segments | Delete the `add_limit_segment "5h" …` / `"7d" …` calls                       |
-| Extra padding / timer         | `padding` and `refreshInterval` in the `statusLine` block of `settings.json` |
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `COLOR_MODE` | `auto` | `auto` / `always` / `never` |
+| `COLOR_OK`, `COLOR_WARN`, `COLOR_CRIT` | `32`, `33`, `1;31` | SGR parameters (digits and `;` only) |
+| `CTX_WARN`, `CTX_CRIT` | `70`, `90` | Where the context meter turns yellow, then red |
+| `LIMIT_WARN`, `LIMIT_CRIT` | `60`, `85` | Same for the `5h`/`7d` meters |
+| `RESERVE_COLUMNS` | `12` | Columns held back for Claude Code's own notifications |
+| `ASSUME_COLUMNS` | *(empty)* | Pin a width instead of trusting `COLUMNS` |
+| `GIT_MAX_WIDTH` | `24` | Longest the git segment gets before it's shortened |
+| `LAYOUT` | `auto` | `auto` / `full` / `compact` / `minimal` |
+| `BAR_WIDTH`, `BAR_FILL`, `BAR_EMPTY` | `28`, `#`, `·` | Bar size and glyphs |
+| `SEPARATOR` | `" \| "` | Between segments (ASCII recommended — see below) |
+| `RESET_LABEL` | `let's start` | Shown once a usage window has rolled over |
+| `LABEL_FIVE_HOUR`, `LABEL_SEVEN_DAY` | `5h`, `7d` | Window labels |
+| `SHOW_MODEL`, `SHOW_BAR`, `SHOW_TOKENS`, `SHOW_LIMITS`, `SHOW_GIT` | `true` | Turn whole segments off |
+
+`~/.claude/statusline.conf.default` is rewritten on every install with the current defaults — after
+an update, `diff` your config against it to see what's new.
+
+Two things worth knowing, both documented in the file's own header:
+
+- **The config is sourced by bash**, so treat it like `~/.bashrc`: assignments only, and nothing you
+  don't trust. Anyone who can write that file can already run code as you, so a "safe parser" would
+  buy nothing; a bad *value* falls back silently, but a bare `exit` blanks the line.
+- **Use ASCII for `SEPARATOR` and the labels.** Wide/CJK/emoji glyphs measure as one column but
+  render as two, which can make the line wrap.
+
+`padding` and `refreshInterval` live in the `statusLine` block of `settings.json`, not here.
 
 **Other payload fields** you can extend with: `cost.*` (session spend, lines changed),
 `workspace.*` (repo host/owner/name), `pr.*`, `version`, `output_style.*`, and more — see the
@@ -309,6 +402,31 @@ client's estimate of message _composition_. They track closely but measure diffe
 
 ---
 
+## Repository layout
+
+```
+claude-statusline/
+├── README.md                 # This file
+├── LICENSE                   # MIT
+├── install.sh                # One-command installer (self-contained)
+├── uninstall.sh              # One-command uninstaller
+├── statusline-command.sh     # The status line itself
+├── statusline.conf.example   # Default settings, shipped as statusline.conf
+└── tools/
+    └── sync-install.sh       # Regenerates install.sh's embedded copies
+```
+
+`install.sh` has to be self-contained so `curl … | bash` works, which means it embeds copies of
+`statusline-command.sh` and `statusline.conf.example` in heredocs. Those copies are **generated, not
+hand-maintained** — after editing either source file, run:
+
+```bash
+bash tools/sync-install.sh           # regenerate
+bash tools/sync-install.sh --check   # exit 1 if out of sync (for CI)
+```
+
+---
+
 ## Troubleshooting
 
 **Still seeing the default status line.** Confirm `~/.claude/settings.json` has a `statusLine` key
@@ -317,7 +435,19 @@ Code if it doesn't pick up.
 
 **Status line is blank.** The script prints nothing when handed malformed input. Test it directly
 with the [verify command](#verify-without-launching-claude-code) — if that works, the payload is the
-problem, not the script.
+problem, not the script. If the verify command *also* prints nothing, check for a stray `exit` in
+`~/.claude/statusline.conf`; temporarily rename that file to rule it out.
+
+**Segments are missing that used to be there.** The line is shortening itself to fit your terminal.
+Widen it, lower `RESERVE_COLUMNS`, or set `LAYOUT=full` to disable shrinking. `STATUSLINE_DEBUG=1`
+shows the chosen level and budget.
+
+**No colors.** Check `NO_COLOR` isn't set in your environment and `TERM` isn't `dumb`; force them on
+with `COLOR_MODE=always` in `~/.claude/statusline.conf`.
+
+**A config change did nothing.** Values are validated and bad ones fall back silently. Confirm the
+key name against `~/.claude/statusline.conf.default`, and note booleans must be exactly `true` or
+`false`.
 
 **No `5h`/`7d` segments.** They need a Claude.ai **Pro or Max** plan and at least one completed API
 response in the session — a brand-new session won't show them until your first message gets a reply.

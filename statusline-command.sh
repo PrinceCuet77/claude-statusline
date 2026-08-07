@@ -3,16 +3,146 @@
 # Claude.ai usage limits, and git branch/worktree. See README.md for install steps.
 #
 # Usage: point ~/.claude/settings.json -> statusLine.command at this script's path.
-# Requires: bash, awk, git, jq.
+# Requires: bash, awk, git, jq.  Settings: ~/.claude/statusline.conf (optional).
 
 input=$(cat)
 
 # Empty, malformed, or non-object input: print nothing rather than a half-built
 # status line full of shell errors. Claude Code renders no status line for this
-# frame and picks up again on the next one.
+# frame and picks up again on the next one. This guard runs BEFORE the config is
+# sourced, so a broken config can never turn "print nothing" into "print errors".
 [ -n "$input" ] || exit 0
 echo "$input" | jq -e 'type == "object"' >/dev/null 2>&1 || exit 0
 
+# ---------------------------------------------------------------- settings --
+# Defaults live in _DEF_* and are copied into the live names before the config
+# is sourced. Seeding unconditionally matters: these are ALL-CAPS names, so
+# without it an exported SEPARATOR (or similar) from the user's shell would
+# leak in as a setting.
+_DEF_COLOR_MODE=auto
+_DEF_COLOR_OK="32"
+_DEF_COLOR_WARN="33"
+_DEF_COLOR_CRIT="1;31"
+_DEF_CTX_WARN=70
+_DEF_CTX_CRIT=90
+_DEF_LIMIT_WARN=60
+_DEF_LIMIT_CRIT=85
+_DEF_RESERVE_COLUMNS=12
+_DEF_ASSUME_COLUMNS=
+_DEF_GIT_MAX_WIDTH=24
+_DEF_LAYOUT=auto
+_DEF_BAR_WIDTH=28
+_DEF_BAR_FILL="#"
+_DEF_BAR_EMPTY="·"
+_DEF_SEPARATOR=" | "
+_DEF_RESET_LABEL="let's start"
+_DEF_LABEL_FIVE_HOUR="5h"
+_DEF_LABEL_SEVEN_DAY="7d"
+_DEF_SHOW_MODEL=true
+_DEF_SHOW_BAR=true
+_DEF_SHOW_TOKENS=true
+_DEF_SHOW_LIMITS=true
+_DEF_SHOW_GIT=true
+
+_CONF_KEYS="COLOR_MODE COLOR_OK COLOR_WARN COLOR_CRIT CTX_WARN CTX_CRIT
+LIMIT_WARN LIMIT_CRIT RESERVE_COLUMNS ASSUME_COLUMNS GIT_MAX_WIDTH LAYOUT
+BAR_WIDTH BAR_FILL BAR_EMPTY SEPARATOR RESET_LABEL LABEL_FIVE_HOUR
+LABEL_SEVEN_DAY SHOW_MODEL SHOW_BAR SHOW_TOKENS SHOW_LIMITS SHOW_GIT"
+
+for _k in $_CONF_KEYS; do eval "$_k=\$_DEF_$_k"; done
+
+conf="${CLAUDE_STATUSLINE_CONF:-$HOME/.claude/statusline.conf}"
+if [ -f "$conf" ] && [ -r "$conf" ]; then
+  # The redirect is scoped to the sourcing itself, so a stray `echo` in the
+  # config can't corrupt the status line and a syntax error can't reach stderr.
+  # shellcheck source=/dev/null
+  . "$conf" >/dev/null 2>&1 || true
+fi
+# Required, not defensive: install.sh opens with `set -euo pipefail`, and a user
+# who copies that idiom into their config would otherwise abort this script at
+# the first `[ ... ] && ...` whose test is false. Also restore IFS for `read`.
+set +e +u +o pipefail
+IFS=$' \t\n'
+
+# Normalize every value before the type checks below. Stripping CR rescues a
+# config saved with Windows line endings (otherwise `SHOW_TOKENS=false<CR>`
+# wouldn't match "false" and would silently fall back); ESC and newline would
+# break the width math and the one-line contract.
+for _k in $_CONF_KEYS; do
+  eval "_v=\$$_k"
+  _v=${_v//$'\r'/}; _v=${_v//$'\n'/}; _v=${_v//$'\033'/}
+  eval "$_k=\$_v"
+done
+
+# Validate against a literal key list — never one derived from the config.
+for _k in CTX_WARN CTX_CRIT LIMIT_WARN LIMIT_CRIT RESERVE_COLUMNS GIT_MAX_WIDTH BAR_WIDTH; do
+  eval "_v=\$$_k"
+  case "$_v" in
+    ''|*[!0-9]*) eval "$_k=\$_DEF_$_k" ;;
+    *) [ "$_v" -gt 200 ] 2>/dev/null && eval "$_k=\$_DEF_$_k" ;;
+  esac
+done
+case "$ASSUME_COLUMNS" in *[!0-9]*) ASSUME_COLUMNS= ;; esac
+for _k in COLOR_OK COLOR_WARN COLOR_CRIT; do
+  eval "_v=\$$_k"
+  case "$_v" in ''|*[!0-9\;]*) eval "$_k=\$_DEF_$_k" ;; esac
+done
+[ -n "$BAR_FILL" ]  || BAR_FILL=$_DEF_BAR_FILL
+[ -n "$BAR_EMPTY" ] || BAR_EMPTY=$_DEF_BAR_EMPTY
+case "$COLOR_MODE" in auto|always|never) ;; *) COLOR_MODE=$_DEF_COLOR_MODE ;; esac
+case "$LAYOUT" in auto|full|compact|minimal) ;; *) LAYOUT=$_DEF_LAYOUT ;; esac
+for _k in SHOW_MODEL SHOW_BAR SHOW_TOKENS SHOW_LIMITS SHOW_GIT; do
+  eval "_v=\$$_k"
+  case "$_v" in true|false) ;; *) eval "$_k=\$_DEF_$_k" ;; esac
+done
+
+# ------------------------------------------------------------------ colors --
+# No `[ -t 1 ]` test: Claude Code captures stdout through a pipe, so it is
+# always false and would silently disable color everywhere. $'\033[' is a bash
+# builtin expansion — no tput, no fork.
+color_enabled=1
+case "$COLOR_MODE" in
+  never)  color_enabled=0 ;;
+  always) color_enabled=1 ;;
+  *)      [ -n "${NO_COLOR+x}" ] && color_enabled=0
+          [ "${TERM-}" = "dumb" ] && color_enabled=0
+          if [ -n "${CLICOLOR_FORCE-}" ] && [ "${CLICOLOR_FORCE}" != "0" ]; then
+            color_enabled=1
+          fi ;;
+esac
+
+if [ "$color_enabled" = 1 ]; then
+  c_ok=$'\033['"${COLOR_OK}"m
+  c_warn=$'\033['"${COLOR_WARN}"m
+  c_crit=$'\033['"${COLOR_CRIT}"m
+  c_reset=$'\033[0m'
+else
+  c_ok=""; c_warn=""; c_crit=""; c_reset=""
+fi
+
+# $1=pct $2=warn $3=crit -> sets $pc
+pick_color() {
+  if   [ "$1" -ge "$3" ] 2>/dev/null; then pc=$c_crit
+  elif [ "$1" -ge "$2" ] 2>/dev/null; then pc=$c_warn
+  else pc=$c_ok
+  fi
+}
+
+# ------------------------------------------------------------------ budget --
+# Unknown width means "don't shrink" — guessing 80 would regress every user on
+# Claude Code < 2.1.153 from a working full line to a truncated one.
+budget=99999
+_cols=
+if [ -n "$ASSUME_COLUMNS" ]; then _cols=$ASSUME_COLUMNS
+elif [ -n "${COLUMNS-}" ]; then _cols=$COLUMNS
+fi
+case "$_cols" in ''|0|*[!0-9]*) _cols= ;; esac
+if [ -n "$_cols" ]; then
+  budget=$(( _cols - RESERVE_COLUMNS ))
+  [ "$budget" -lt 8 ] && budget=8
+fi
+
+# -------------------------------------------------------------- parse input --
 # One jq pass pulls every field we need, in a fixed order. Each expression
 # always emits exactly one line (via `// ""`) so the reads below stay aligned,
 # and `numbers` drops non-numeric junk before the defaults apply — so a string
@@ -93,17 +223,21 @@ fi
 [ "$used" -lt 0 ] 2>/dev/null && used=0
 [ "$used" -gt 100 ] 2>/dev/null && used=100
 
-# Progress bar (28 chars wide)
-bar_width=28
-filled=$(awk "BEGIN {printf \"%.0f\", $used * $bar_width / 100}")
-[ "$filled" -lt 0 ] 2>/dev/null && filled=0
-[ "$filled" -gt "$bar_width" ] 2>/dev/null && filled=$bar_width
-
-bar=""
-for ((i=0; i<filled; i++)); do bar="${bar}#"; done
-for ((i=filled; i<bar_width; i++)); do bar="${bar}·"; done
-
-status="${model} | [${bar}] ${used}%"
+# ------------------------------------------------------------ plain segments --
+# Everything below is PLAIN TEXT or integers. Colour is applied only in
+# render_line. ${#} is never applied to the bar (its width is known by
+# construction) because ${#} counts bytes under LC_ALL=C — the "·" empty glyph
+# measures 1 under UTF-8 and 2 under C, so measuring it would be wrong half
+# the time.
+build_bar() {                       # $1 = width -> sets $bar
+  local w=$1 f i
+  f=$(( (used * w + 50) / 100 ))
+  [ "$f" -lt 0 ] && f=0
+  [ "$f" -gt "$w" ] && f=$w
+  bar=""
+  for ((i=0; i<f;  i++)); do bar="${bar}${BAR_FILL}"; done
+  for ((i=f; i<w; i++)); do bar="${bar}${BAR_EMPTY}"; done
+}
 
 # Token count with a k suffix
 if [ "$total_tokens" -ge 1000 ]; then
@@ -111,96 +245,210 @@ if [ "$total_tokens" -ge 1000 ]; then
 else
   tokens_display="${total_tokens}"
 fi
-
 if [ "$context_size" -ge 1000 ]; then
   context_display=$(awk "BEGIN {printf \"%.0f\", $context_size / 1000}")k
 else
   context_display="${context_size}"
 fi
-
-status="${status} | ${tokens_display}/${context_display}"
+seg_tokens="${tokens_display}/${context_display}"
 
 # Claude.ai usage-limit windows (Pro/Max subscribers only; absent on other
 # plans, and before the session's first API response). Claude Code exposes
 # two rolling windows, not a calendar "daily" one: "5h" is the short session
 # limit, "7d" is the weekly limit. Each carries a used_percentage and a
 # resets_at (Unix epoch seconds) that we turn into a "time left" countdown.
-fmt_remaining() {
-  local secs=$1
+fmt_remaining() {                   # $1 = secs -> sets $rem_long, $rem_short
+  local secs=$1 days hours mins
   [ "$secs" -lt 0 ] 2>/dev/null && secs=0
-  local days=$(( secs / 86400 ))
-  local hours=$(( (secs % 86400) / 3600 ))
-  local mins=$(( (secs % 3600) / 60 ))
+  days=$(( secs / 86400 ))
+  hours=$(( (secs % 86400) / 3600 ))
+  mins=$(( (secs % 3600) / 60 ))
   if [ "$days" -gt 0 ]; then
-    echo "${days}d ${hours}h"
+    rem_long="${days}d ${hours}h"; rem_short="${days}d${hours}h"
   elif [ "$hours" -gt 0 ]; then
-    echo "${hours}h ${mins}m"
+    rem_long="${hours}h ${mins}m"; rem_short="${hours}h${mins}m"
   else
-    echo "${mins}m"
+    rem_long="${mins}m"; rem_short="${mins}m"
   fi
 }
 
 now_epoch=$(date +%s)
-limit_segments=()
-
-# Shown in place of the countdown once a window has rolled over — "0m left"
-# would read like a dead clock when it actually means a full window is ahead.
-reset_label="let's start"
+lim_label=(); lim_pct=(); lim_long=(); lim_short=()
 
 # A window shows up only if its percentage is present; the countdown is
 # appended only if resets_at came with it. Subtraction goes through awk so a
 # float epoch can't break bash's integer arithmetic.
 add_limit_segment() {
-  local label=$1 pct=$2 reset=$3
+  local label=$1 pct=$2 reset=$3 remaining
   [ -n "$pct" ] || return 0
 
-  local countdown=""
+  rem_long=""; rem_short=""
   if [ -n "$reset" ]; then
-    local remaining
     remaining=$(awk "BEGIN {printf \"%d\", $reset - $now_epoch}")
     if [ "$remaining" -le 0 ]; then
       # Past its reset time, the window has already rolled over — the payload
       # still carries the old window's number until the next API response
       # refreshes it. Report a fresh window rather than a stale "99%".
       pct=0
-      countdown="$reset_label"
+      rem_long="$RESET_LABEL"; rem_short="$RESET_LABEL"
     else
-      countdown="$(fmt_remaining "$remaining") left"
+      fmt_remaining "$remaining"
+      rem_long="$rem_long left"
     fi
   fi
 
   pct=$(awk "BEGIN {p = $pct; if (p < 0) p = 0; if (p > 100) p = 100; printf \"%.0f\", p}")
-  local seg="${label} - ${pct}%"
-  [ -n "$countdown" ] && seg="${seg} (${countdown})"
-  limit_segments+=("$seg")
+  lim_label+=("$label"); lim_pct+=("$pct")
+  lim_long+=("$rem_long"); lim_short+=("$rem_short")
 }
 
-add_limit_segment "5h" "$five_hour_pct" "$five_hour_reset"
-add_limit_segment "7d" "$seven_day_pct" "$seven_day_reset"
-
-for seg in "${limit_segments[@]}"; do
-  status="${status} | ${seg}"
-done
+if [ "$SHOW_LIMITS" = true ]; then
+  add_limit_segment "$LABEL_FIVE_HOUR" "$five_hour_pct" "$five_hour_reset"
+  add_limit_segment "$LABEL_SEVEN_DAY" "$seven_day_pct" "$seven_day_reset"
+fi
 
 # Git branch / worktree info
 if [ -z "$cwd" ]; then
   cwd="$(pwd)"
 fi
 
-if git -C "$cwd" rev-parse --is-inside-work-tree &>/dev/null; then
+seg_git=""; git_branch_only=""
+if [ "$SHOW_GIT" = true ] && git -C "$cwd" rev-parse --is-inside-work-tree &>/dev/null; then
   branch=$(git -C "$cwd" branch --show-current 2>/dev/null)
   [ -z "$branch" ] && branch="detached"
+  git_branch_only="$branch"
 
   # Check if we're in a worktree (not the main working tree)
   main_tree=$(git -C "$cwd" worktree list --porcelain 2>/dev/null | head -1 | sed 's/^worktree //')
   current_tree=$(git -C "$cwd" rev-parse --show-toplevel 2>/dev/null)
 
   if [ -n "$main_tree" ] && [ "$current_tree" != "$main_tree" ]; then
-    wt_name=$(basename "$current_tree")
-    status="${status} | wt:${wt_name} (${branch})"
+    seg_git="wt:$(basename "$current_tree") (${branch})"
   else
-    status="${status} | ${branch}"
+    seg_git="$branch"
   fi
 fi
 
-echo "$status"
+# Cap the git segment before the ladder runs, so a 45-char branch can't push
+# the model off a wide terminal. Worktree decoration is shed first.
+if [ -n "$seg_git" ] && [ "${#seg_git}" -gt "$GIT_MAX_WIDTH" ]; then
+  seg_git="$git_branch_only"
+  if [ "${#seg_git}" -gt "$GIT_MAX_WIDTH" ]; then
+    seg_git="${seg_git:0:$((GIT_MAX_WIDTH-1))}…"
+  fi
+fi
+
+# ------------------------------------------------------------------ layout --
+# Ladder: sacrifice redundant information before unique, decoration before
+# numbers. The bar restates the % it sits next to; tokens/window restates it
+# against a constant; countdowns change slowly. The branch, the context % and
+# the limit %s are each the only place their fact appears.
+#
+#  L0 full            L3 bar 8            L6 no countdowns     L9 no 5h
+#  L1 bar 16          L4 no bar           L7 no model
+#  L2 short countdown L5 no tokens        L8 no 7d
+compose_level() {                   # $1 = level -> fills parts/part_color/part_w
+  local lvl=$1 bar_w=0 cd=long want_tokens=1 want_model=1 nlim=2 i pct cd_text seg pc
+
+  case "$lvl" in
+    0) bar_w=$BAR_WIDTH ;;
+    1) bar_w=16 ;;
+    2) bar_w=16; cd=short ;;
+    3) bar_w=8;  cd=short ;;
+    4) bar_w=0;  cd=short ;;
+    5) bar_w=0;  cd=short; want_tokens=0 ;;
+    6) bar_w=0;  cd=none;  want_tokens=0 ;;
+    7) bar_w=0;  cd=none;  want_tokens=0; want_model=0 ;;
+    8) bar_w=0;  cd=none;  want_tokens=0; want_model=0; nlim=1 ;;
+    *) bar_w=0;  cd=none;  want_tokens=0; want_model=0; nlim=0 ;;
+  esac
+  [ "$SHOW_BAR" = true ] || bar_w=0
+  [ "$SHOW_TOKENS" = true ] || want_tokens=0
+  [ "$SHOW_MODEL" = true ] || want_model=0
+  [ "$bar_w" -gt "$BAR_WIDTH" ] && bar_w=$BAR_WIDTH
+
+  parts=(); part_color=(); part_w=()
+
+  if [ "$want_model" = 1 ] && [ -n "$model" ]; then
+    parts+=("$model"); part_color+=(""); part_w+=("${#model}")
+  fi
+
+  pick_color "$used" "$CTX_WARN" "$CTX_CRIT"
+  if [ "$bar_w" -gt 0 ]; then
+    build_bar "$bar_w"
+    # Width by construction: "[" + bar + "] " + used + "%"
+    parts+=("[${bar}] ${used}%"); part_color+=("$pc")
+    part_w+=($(( bar_w + 4 + ${#used} )))
+  else
+    parts+=("${used}%"); part_color+=("$pc"); part_w+=($(( ${#used} + 1 )))
+  fi
+
+  if [ "$want_tokens" = 1 ]; then
+    parts+=("$seg_tokens"); part_color+=(""); part_w+=("${#seg_tokens}")
+  fi
+
+  for ((i=0; i<${#lim_label[@]} && i<nlim; i++)); do
+    pct=${lim_pct[i]}
+    seg="${lim_label[i]} - ${pct}%"
+    if [ "$cd" != none ]; then
+      if [ "$cd" = long ]; then cd_text=${lim_long[i]}; else cd_text=${lim_short[i]}; fi
+      [ -n "$cd_text" ] && seg="${seg} (${cd_text})"
+    fi
+    pick_color "$pct" "$LIMIT_WARN" "$LIMIT_CRIT"
+    parts+=("$seg"); part_color+=("$pc"); part_w+=("${#seg}")
+  done
+
+  if [ -n "$seg_git" ]; then
+    parts+=("$seg_git"); part_color+=(""); part_w+=("${#seg_git}")
+  fi
+
+  line_w=0
+  for ((i=0; i<${#parts[@]}; i++)); do
+    (( i > 0 )) && line_w=$(( line_w + ${#SEPARATOR} ))
+    line_w=$(( line_w + part_w[i] ))
+  done
+}
+
+# Assemble, clipping on plain widths and applying colour in the same pass so
+# the two never disagree.
+render_line() {
+  local i n=${#parts[@]} left=$budget sepw=${#SEPARATOR} p w
+  line=""
+  for ((i=0; i<n; i++)); do
+    if (( i > 0 )); then
+      (( left < sepw + 1 )) && break
+      line="${line}${SEPARATOR}"; left=$(( left - sepw ))
+    fi
+    p=${parts[i]}; w=${part_w[i]}
+    if (( w > left )); then
+      # Clip the PLAIN string; the bar is the only part whose width isn't its
+      # character count, and by this point it has already been dropped or fits.
+      p=${p:0:left}; w=$left
+    fi
+    if [ -n "${part_color[i]}" ]; then
+      line="${line}${part_color[i]}${p}${c_reset}"
+    else
+      line="${line}${p}"
+    fi
+    left=$(( left - w ))
+    (( left <= 0 )) && break
+  done
+}
+
+case "$LAYOUT" in
+  full)    compose_level 0 ;;
+  compact) compose_level 4 ;;
+  minimal) compose_level 7 ;;
+  *)       for level in 0 1 2 3 4 5 6 7 8 9; do
+             compose_level "$level"
+             [ "$line_w" -le "$budget" ] && break
+           done ;;
+esac
+render_line
+
+if [ -n "${STATUSLINE_DEBUG-}" ]; then
+  printf 'statusline: level=%s budget=%s line_w=%s parts=%s widths=%s\n' \
+    "${level-pinned}" "$budget" "$line_w" "${#parts[@]}" "${part_w[*]}" >&2
+fi
+
+printf '%s\n' "$line"

@@ -4,14 +4,36 @@
 # key from ~/.claude/settings.json (only if it's still pointing at this
 # script), and clears the sticky-cache files under /tmp.
 #
+# Your ~/.claude/statusline.conf is left alone unless you pass --purge.
+#
 # Usage:
 #   bash uninstall.sh
+#   bash uninstall.sh --purge     # also delete your settings file
 set -euo pipefail
 
 CLAUDE_DIR="$HOME/.claude"
 SCRIPT_PATH="$CLAUDE_DIR/statusline-command.sh"
 SETTINGS_PATH="$CLAUDE_DIR/settings.json"
+CONF_PATH="$CLAUDE_DIR/statusline.conf"
+CONF_DEFAULT_PATH="$CLAUDE_DIR/statusline.conf.default"
 STATUSLINE_COMMAND='~/.claude/statusline-command.sh'
+
+# A flag, not a prompt: the README documents piping the installer through bash,
+# so stdin isn't reliably a terminal here.
+purge=false
+for arg in "$@"; do
+  case "$arg" in
+    --purge) purge=true ;;
+    -h|--help)
+      echo "Usage: bash uninstall.sh [--purge]"
+      echo "  --purge   also delete $CONF_PATH (your settings)"
+      exit 0 ;;
+    *)
+      echo "Unknown option: $arg" >&2
+      echo "Usage: bash uninstall.sh [--purge]" >&2
+      exit 1 ;;
+  esac
+done
 
 print_author_banner() {
   local lines=(
@@ -76,7 +98,27 @@ else
   echo "No $SCRIPT_PATH found — nothing to remove."
 fi
 
-# --- 3. Clear sticky-cache files --------------------------------------------
+# --- 3. Settings file -------------------------------------------------------
+# The .default copy is installer-owned and always goes. The real config is the
+# user's work, so it survives unless they explicitly ask for it to go.
+if [ -f "$CONF_DEFAULT_PATH" ]; then
+  rm -f "$CONF_DEFAULT_PATH"
+  echo "Removed $CONF_DEFAULT_PATH"
+  did_something=true
+fi
+
+if [ -f "$CONF_PATH" ]; then
+  if [ "$purge" = true ]; then
+    rm -f "$CONF_PATH"
+    echo "Removed $CONF_PATH"
+    did_something=true
+  else
+    echo "Left $CONF_PATH in place (that's yours)."
+    echo "  Remove it too with:  bash uninstall.sh --purge"
+  fi
+fi
+
+# --- 4. Clear sticky-cache files --------------------------------------------
 cache_removed=0
 for f in /tmp/claude-statusline-*.cache; do
   [ -e "$f" ] || continue

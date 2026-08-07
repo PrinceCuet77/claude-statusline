@@ -1,0 +1,70 @@
+# ~/.claude/statusline.conf — settings for the Claude Code status line.
+#
+# THIS FILE IS SOURCED BY BASH. Treat it exactly like ~/.bashrc: put only
+# assignments here, and never paste in anything you don't trust. A bare
+# `exit` in this file will blank your status line.
+#
+# Unknown keys are ignored. A bad value falls back to its default silently,
+# so a typo costs you a color, never the whole line.
+#
+# install.sh creates this file ONLY IF IT IS MISSING — your edits survive
+# re-running the installer. The current defaults are always rewritten to
+# ~/.claude/statusline.conf.default; diff against that after an update to
+# see what's new. Read fresh on every render; nothing to reload.
+
+# ------------------------------------------------------------------ color --
+# auto   = color on, unless NO_COLOR is set or TERM=dumb   (recommended)
+# always = always emit color        never = plain text only
+COLOR_MODE=auto
+
+# SGR parameters only: digits and ';'. 30-37 fg, 90-97 bright, 1 bold, 2 dim.
+# Raw escape sequences are rejected — these are parameters, not escapes.
+COLOR_OK="32"          # green
+COLOR_WARN="33"        # yellow
+COLOR_CRIT="1;31"      # bold red
+
+# Percentage at which each meter turns yellow, then red.
+CTX_WARN=70            # context bar and %
+CTX_CRIT=90
+
+LIMIT_WARN=60          # 5h / 7d meters — deliberately earlier than context,
+LIMIT_CRIT=85          # because you can't /compact your way out of a rate limit.
+
+# ------------------------------------------------------------------ width --
+# Claude Code >= 2.1.153 exports COLUMNS, and the line shortens itself to fit.
+# On older versions COLUMNS is unset and the line renders at full length,
+# exactly as it always has.
+
+# Columns held back on the right so Claude Code's own notifications
+# ("Context low", "accept edits on", ...) don't collide with the line.
+RESERVE_COLUMNS=12
+
+# Pin a width instead of trusting COLUMNS. Empty = use COLUMNS.
+ASSUME_COLUMNS=
+
+# Longest the git segment gets before it is shortened with a "…".
+GIT_MAX_WIDTH=24
+
+# auto    = shrink to fit the terminal   (recommended)
+# full    = never shrink, even if it wraps
+# compact = pin a mid-size layout        minimal = pin the smallest layout
+LAYOUT=auto
+
+# ---------------------------------------------------------------- content --
+BAR_WIDTH=28              # widest the bar ever gets; it shrinks on narrow terminals
+BAR_FILL="#"              # must be exactly one column wide
+BAR_EMPTY="·"
+
+# ASCII recommended for these. Wide/CJK/emoji glyphs measure as one column
+# here but render as two, which can make the line wrap.
+SEPARATOR=" | "
+RESET_LABEL="let's start"  # shown once a rate-limit window has rolled over
+LABEL_FIVE_HOUR="5h"
+LABEL_SEVEN_DAY="7d"
+
+# Turn whole segments off.
+SHOW_MODEL=true
+SHOW_BAR=true
+SHOW_TOKENS=true
+SHOW_LIMITS=true
+SHOW_GIT=true
