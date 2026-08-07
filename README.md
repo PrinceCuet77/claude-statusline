@@ -179,3 +179,6 @@ The sticky cache writes one small file per session under `/tmp`
 can be deleted anytime with `rm /tmp/claude-statusline-*.cache`.
 
 ## Author
+
+- [Rezoan Shakil Prince](https://princecuet77.github.io/)
+- Senior Software Engineer, BJIT Ltd
