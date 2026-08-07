@@ -121,6 +121,56 @@ fi
 
 status="${status} | ${tokens_display}/${context_display}"
 
+# Claude.ai usage-limit windows (Pro/Max subscribers only; absent on other
+# plans, and before the session's first API response). Claude Code exposes
+# two rolling windows, not a calendar "daily" one: "5h" is the short session
+# limit, "7d" is the weekly limit. Each carries a used_percentage and a
+# resets_at (Unix epoch seconds) that we turn into a "time left" countdown.
+fmt_remaining() {
+  local secs=$1
+  [ "$secs" -lt 0 ] 2>/dev/null && secs=0
+  local days=$(( secs / 86400 ))
+  local hours=$(( (secs % 86400) / 3600 ))
+  local mins=$(( (secs % 3600) / 60 ))
+  if [ "$days" -gt 0 ]; then
+    echo "${days}d ${hours}h"
+  elif [ "$hours" -gt 0 ]; then
+    echo "${hours}h ${mins}m"
+  else
+    echo "${mins}m"
+  fi
+}
+
+now_epoch=$(date +%s)
+limit_segments=()
+
+five_hour_pct=$(echo "$input" | jq -r '.rate_limits.five_hour.used_percentage // empty')
+if [ -n "$five_hour_pct" ]; then
+  five_hour_pct=$(awk "BEGIN {printf \"%.0f\", $five_hour_pct}")
+  seg="5h - ${five_hour_pct}%"
+  five_hour_reset=$(echo "$input" | jq -r '.rate_limits.five_hour.resets_at // empty')
+  if [ -n "$five_hour_reset" ]; then
+    seg="${seg} ($(fmt_remaining $(( five_hour_reset - now_epoch ))) left)"
+  fi
+  limit_segments+=("$seg")
+fi
+
+seven_day_pct=$(echo "$input" | jq -r '.rate_limits.seven_day.used_percentage // empty')
+if [ -n "$seven_day_pct" ]; then
+  seven_day_pct=$(awk "BEGIN {printf \"%.0f\", $seven_day_pct}")
+  seg="7d - ${seven_day_pct}%"
+  seven_day_reset=$(echo "$input" | jq -r '.rate_limits.seven_day.resets_at // empty')
+  if [ -n "$seven_day_reset" ]; then
+    seg="${seg} ($(fmt_remaining $(( seven_day_reset - now_epoch ))) left)"
+  fi
+  limit_segments+=("$seg")
+fi
+
+if [ "${#limit_segments[@]}" -gt 0 ]; then
+  status="${status} | $(printf '%s | ' "${limit_segments[@]}")"
+  status="${status% | }"
+fi
+
 # Git branch / worktree info
 cwd=$(echo "$input" | jq -r '.cwd // ""')
 if [ -z "$cwd" ]; then
