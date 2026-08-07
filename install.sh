@@ -11,6 +11,31 @@ CLAUDE_DIR="$HOME/.claude"
 SCRIPT_PATH="$CLAUDE_DIR/statusline-command.sh"
 SETTINGS_PATH="$CLAUDE_DIR/settings.json"
 
+print_author_banner() {
+  local lines=(
+    "Author     : Rezoan Shakil Prince"
+    "Profession : Senior Software Engineer, BJIT Ltd."
+    "Portfolio  : https://princecuet77.github.io/"
+    "GitHub     : https://github.com/PrinceCuet77"
+    "LinkedIn   : https://www.linkedin.com/in/rezoan-shakil-prince/"
+  )
+  local max=0
+  local line
+  for line in "${lines[@]}"; do
+    [ "${#line}" -gt "$max" ] && max=${#line}
+  done
+  local border="+"
+  local i
+  for ((i = 0; i < max + 2; i++)); do border="${border}-"; done
+  border="${border}+"
+
+  echo "$border"
+  for line in "${lines[@]}"; do
+    printf "| %-${max}s |\n" "$line"
+  done
+  echo "$border"
+}
+
 echo "Claude Code status line installer"
 echo "=================================="
 
@@ -222,3 +247,5 @@ fi
 
 echo
 echo "Done. Open (or reload) Claude Code in any project — the status line shows on the next render."
+echo
+print_author_banner

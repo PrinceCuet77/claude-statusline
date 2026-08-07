@@ -84,6 +84,7 @@ yet still honestly shows `0%` until its first turn completes.
 claude-statusline/
 ├── README.md              # Full setup guide + examples
 ├── install.sh             # One-command installer (all OSes)
+├── uninstall.sh           # One-command uninstaller (all OSes)
 └── statusline-command.sh  # The standalone script (for manual install)
 ```
 
@@ -312,13 +313,47 @@ core.autocrlf` if it recurs.
   response. If you're on a qualifying plan and mid-session, confirm you're running the
   latest script (see [Already installed? Updating](#already-installed-updating-to-a-new-version-of-this-script)).
 
+## Uninstall
+
+One file, one command - same pattern as install:
+
+```bash
+bash uninstall.sh
+```
+
+It:
+
+1. Removes the `statusLine` key from `~/.claude/settings.json` - but **only** if it's still
+   pointing at `~/.claude/statusline-command.sh` (backing up `settings.json` first). If you've
+   since repointed `statusLine` at something else, it leaves `settings.json` alone.
+2. Removes `~/.claude/statusline-command.sh`.
+3. Clears this tool's sticky-cache files from `/tmp`.
+
+Safe to run even if you never installed it, or already uninstalled it - it just reports
+there's nothing to do. Claude Code falls back to its default status line on the next render
+after uninstalling. No restart needed.
+
 ## Cache files
 
 The sticky cache writes one small file per session under `/tmp`
 (`/tmp/claude-statusline-<session_id>.cache`). They're harmless, get cleared on reboot, and
-can be deleted anytime with `rm /tmp/claude-statusline-*.cache`.
+can be deleted anytime with `rm /tmp/claude-statusline-*.cache` - or by running
+`bash uninstall.sh`, which clears them along with everything else.
 
 ## Author
 
-- [Rezoan Shakil Prince](https://princecuet77.github.io/)
-- Senior Software Engineer, BJIT Ltd
+Both `install.sh` and `uninstall.sh` print this at the end of the run:
+
+```
++----------------------------------------------------------------+
+| Author     : Rezoan Shakil Prince                              |
+| Profession : Senior Software Engineer, BJIT Ltd.               |
+| Portfolio  : https://princecuet77.github.io/                   |
+| GitHub     : https://github.com/PrinceCuet77                   |
+| LinkedIn   : https://www.linkedin.com/in/rezoan-shakil-prince/ |
++----------------------------------------------------------------+
+```
+
+- Portfolio: [princecuet77.github.io](https://princecuet77.github.io/)
+- GitHub: [@PrinceCuet77](https://github.com/PrinceCuet77)
+- LinkedIn: [rezoan-shakil-prince](https://www.linkedin.com/in/rezoan-shakil-prince/)
