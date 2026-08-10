@@ -234,7 +234,10 @@ To keep countdowns ticking while you're idle, add a `refreshInterval` (seconds) 
 ```
 
 This re-renders on a timer rather than only on turn events. It doesn't fetch fresh percentages — it
-just re-displays the latest payload with a recomputed countdown.
+just re-displays the latest payload with a recomputed countdown. Re-running a local shell script
+costs nothing against your limits, so `refreshInterval` can never start or extend a usage window. If
+you *do* see a fresh `5h` window open while you sit idle, something else made the request — see
+[A new `5h` window starts even though I never sent a message](#phantom-5h-window).
 
 **Why it doesn't flash `0%` after `/compact`.** Right after a compaction — and before a session's
 first API call — Claude Code reports `context_window.current_usage` as `null`, because no request has
@@ -452,6 +455,41 @@ key name against `~/.claude/statusline.conf.default`, and note booleans must be 
 **No `5h`/`7d` segments.** They need a Claude.ai **Pro or Max** plan and at least one completed API
 response in the session — a brand-new session won't show them until your first message gets a reply.
 On a qualifying plan mid-session, confirm you're on the current script via [Update](#update).
+
+<a id="phantom-5h-window"></a>
+**A new `5h` window starts even though I never sent a message.** Real, and not this script — the
+status line only *reports* `rate_limits`, it never makes an API call of its own (`refreshInterval`
+re-runs a local shell script; it cannot consume usage). What starts the window is one of Claude
+Code's **background model calls**, which count against your limits like any other request. The usual
+culprit is the **session recap** (`away_summary`): return to an idle session — even just to run a
+local command like `/model` — and Claude Code spends a Haiku call summarizing what you missed. That
+request opens a fresh 5-hour window, and with `refreshInterval` set you watch the countdown start.
+The window start also looks rounded down to a 20-minute boundary rather than set to the request
+itself — an observed recap at `19:40:13` produced a `resets_at` of `00:40:00`, billing from
+`19:40:00`.
+
+Turn the recap off in `/config` → "Session recap", or set it in `~/.claude/settings.json` (a
+hand-edited file is read at startup, so restart Claude Code afterwards):
+
+```json
+{ "awaySummaryEnabled": false }
+```
+
+`CLAUDE_CODE_ENABLE_AWAY_SUMMARY=0` does the same thing from the environment. Two neighbouring
+toggles also spend background calls and are worth knowing about if you're guarding a limit:
+`promptSuggestionEnabled` (fires while you type, before you ever hit enter) and
+`precomputeCompactionEnabled` (compaction summary computed ahead of need).
+
+To confirm what opened a window, look for what Claude Code logged at the boundary — a recap leaves a
+`system` entry with no assistant turn before it:
+
+```bash
+jq -r 'select(.subtype=="away_summary") | .timestamp + "  " + (.content|tostring)' \
+  ~/.claude/projects/*/*.jsonl 2>/dev/null | sort | tail -3
+```
+
+Match a recap's timestamp against the window start (`resets_at` minus five hours) and you have your
+answer.
 
 **A project shows an older/different status line.** A project-level `.claude/settings.json` overrides
 the global one. Check for a `statusLine` key in the project's own settings.
