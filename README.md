@@ -237,7 +237,9 @@ This re-renders on a timer rather than only on turn events. It doesn't fetch fre
 just re-displays the latest payload with a recomputed countdown. Re-running a local shell script
 costs nothing against your limits, so `refreshInterval` can never start or extend a usage window. If
 you *do* see a fresh `5h` window open while you sit idle, something else made the request — see
-[A new `5h` window starts even though I never sent a message](#phantom-5h-window).
+[A new `5h` window starts even though I never sent a message](#phantom-5h-window), or
+[`let's start` flips to a countdown the moment I open a project](#window-opened-elsewhere) when the
+countdown appears already part-spent.
 
 **Why it doesn't flash `0%` after `/compact`.** Right after a compaction — and before a session's
 first API call — Claude Code reports `context_window.current_usage` as `null`, because no request has
@@ -349,12 +351,18 @@ for c in 124 100 81 57 39 30; do
 done
 ```
 
-`STATUSLINE_DEBUG=1` prints the chosen level, the column budget and each segment's width to stderr:
+`STATUSLINE_DEBUG=1` prints the chosen level, the column budget and each segment's width to stderr,
+plus each usage window's start and reset in local time — the start is `resets_at` minus the window
+length, which is what you match against a transcript to find the request that opened it:
 
 ```bash
 COLUMNS=80 STATUSLINE_DEBUG=1 bash -c 'echo "$1" | ~/.claude/statusline-command.sh' _ "$P"
 # statusline: level=5 budget=68 line_w=57 parts=5 widths=8 2 16 15 4
+# statusline: windows: 5h=[start 2026-08-11 18:50:00 reset 2026-08-11 23:50:00] 7d=absent
 ```
+
+Both lines go to stderr, so they never reach the rendered status line. See
+[`let's start` flips to a countdown](#window-opened-elsewhere) for what to do with the window start.
 
 </details>
 
@@ -490,6 +498,51 @@ jq -r 'select(.subtype=="away_summary") | .timestamp + "  " + (.content|tostring
 
 Match a recap's timestamp against the window start (`resets_at` minus five hours) and you have your
 answer.
+
+<a id="window-opened-elsewhere"></a>
+**`let's start` flips to a countdown the moment I open a project or press `Shift+Tab`.** Also real,
+also not this script — and usually not Claude Code at all. Two separate things are happening, and
+only the first one looks like a cause:
+
+- **`Shift+Tab`, `/model`, opening a project — none of these start a window.** They are local UI
+  actions. What they do is force the status line to *re-render*.
+- **Claude Code fetches your live `rate_limits` asynchronously, a few seconds after launch.** Until
+  that lands, the payload still carries the *previous* window — usually one that already expired,
+  which this script honestly reports as `let's start`. The refresh then replaces it with the window
+  that was already running, and the countdown appears mid-render. You are seeing the refresh, not a
+  start.
+
+The give-away is the arithmetic: the countdown does not begin at `5h 00m`. A window opened by your
+keypress would start at five hours; one that reads `4h 47m left` opened **thirteen minutes ago**, and
+almost always before Claude Code was even launched.
+
+That matters because **the 5-hour window is account-wide, not per-session**. It is shared by
+claude.ai in the browser, Claude Desktop, the Claude in Chrome extension, and *every* Claude Code
+instance you have open — check for a second one with `ps -eo pid,lstart,cmd | grep '[c]laude'`. Any
+of them can open the window; all of them then report the same countdown.
+
+To find out exactly when it opened, run the status line by hand with `STATUSLINE_DEBUG` set. It
+prints each window's start and reset in local time, on stderr, without touching the rendered line:
+
+```bash
+STATUSLINE_DEBUG=1 ~/.claude/statusline-command.sh <<'EOF'
+{"rate_limits":{"five_hour":{"used_percentage":4,"resets_at":1786470600}}}
+EOF
+# statusline: windows: 5h=[start 2026-08-11 18:50:00 reset 2026-08-11 23:50:00]
+```
+
+Substitute the `resets_at` your own session reports — capture it by adding
+`printf '%s' "$input" > /tmp/statusline-payload.json` just after the `input=$(cat)` line, letting one
+frame render, then removing it again. Now compare that start time against when Claude Code actually
+started:
+
+```bash
+ps -eo pid,lstart,cmd | grep '[c]laude'
+```
+
+If the window opened *before* every `claude` process, nothing in Claude Code opened it — look at your
+browser or the Chrome extension. If it opened *after*, and no prompt of yours lines up with it, it
+was a background call: see [the previous entry](#phantom-5h-window) for the toggles that stop them.
 
 **A project shows an older/different status line.** A project-level `.claude/settings.json` overrides
 the global one. Check for a `statusLine` key in the project's own settings.

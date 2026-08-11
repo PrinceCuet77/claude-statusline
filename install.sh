@@ -346,6 +346,23 @@ fmt_remaining() {                   # $1 = secs -> sets $rem_long, $rem_short
 now_epoch=$(date +%s)
 lim_label=(); lim_pct=(); lim_long=(); lim_short=()
 
+# For STATUSLINE_DEBUG only: a window's start is `resets_at` minus its length,
+# and that timestamp is what you match against a transcript to find the request
+# that opened it. Recorded here (never printed to the status line) because the
+# raw epochs are consumed and reshaped below.
+dbg_window=""
+note_window() {                     # $1 = label  $2 = resets_at  $3 = length secs
+  [ -n "${STATUSLINE_DEBUG-}" ] || return 0
+  [ -n "$2" ] || { dbg_window="${dbg_window}${1}=absent "; return 0; }
+  local r s
+  r=$(awk "BEGIN {printf \"%d\", $2}")
+  s=$(( r - $3 ))
+  dbg_window="${dbg_window}${1}=[start $(date -d "@$s" '+%F %T' 2>/dev/null || echo "$s")"
+  dbg_window="${dbg_window} reset $(date -d "@$r" '+%F %T' 2>/dev/null || echo "$r")] "
+}
+note_window 5h "$five_hour_reset" 18000
+note_window 7d "$seven_day_reset" 604800
+
 # A window shows up only if its percentage is present; the countdown is
 # appended only if resets_at came with it. Subtraction goes through awk so a
 # float epoch can't break bash's integer arithmetic.
@@ -520,6 +537,7 @@ render_line
 if [ -n "${STATUSLINE_DEBUG-}" ]; then
   printf 'statusline: level=%s budget=%s line_w=%s parts=%s widths=%s\n' \
     "${level-pinned}" "$budget" "$line_w" "${#parts[@]}" "${part_w[*]}" >&2
+  printf 'statusline: windows: %s\n' "${dbg_window:-none}" >&2
 fi
 
 printf '%s\n' "$line"
